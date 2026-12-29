@@ -1,0 +1,22 @@
+# yeet.page
+
+> Free static site hosting with no account or API key. Send a folder or a single HTML file, get a live public HTTPS link back.
+
+Publish a folder with Node.js 20+:
+
+    npx -y yeet.page ./dist --json
+
+Publish one page over HTTP:
+
+    curl -sS https://yeet.page/publish -F "files=@page.html;filename=index.html"
+
+Both return JSON with a `url` field. Every publish is public, gets a new URL, and cannot be updated or deleted by the publisher. Files can be up to 50 MB each. Publish build output, not a project root.
+
+## Docs
+
+- [Agent skill](https://yeet.page/.well-known/agent-skills/yeet-page/SKILL.md): full instructions for publishing with the CLI or curl. Install with `npx skills add https://yeet.page`
+- [CLI readme](https://raw.githubusercontent.com/TorstenDittmann/yeet/main/packages/cli/README.md): options, configuration and self-hosted servers
+
+## Optional
+
+- [Source code](https://github.com/TorstenDittmann/yeet)

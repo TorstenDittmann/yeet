@@ -7,7 +7,7 @@ import chalk from "chalk";
 import { defineCommand, runMain } from "citty";
 import { config as loadDotEnv } from "dotenv";
 
-const VERSION = "1.0.4";
+const VERSION = "1.1.0";
 const DEFAULT_SERVER_URL = "https://yeet.page";
 
 loadDotEnv({ quiet: true });
@@ -39,6 +39,7 @@ class LoadingSpinner {
 	}
 
 	start() {
+		if (!process.stdout.isTTY) return;
 		process.stdout.write("\x1B[?25l"); // Hide cursor
 		this.interval = setInterval(() => {
 			const frame = spinnerFrames[this.frameIndex % spinnerFrames.length];
@@ -52,6 +53,7 @@ class LoadingSpinner {
 			clearInterval(this.interval);
 			this.interval = null;
 		}
+		if (!process.stdout.isTTY) return;
 		process.stdout.write("\r\x1B[K"); // Clear line
 		process.stdout.write("\x1B[?25h"); // Show cursor
 	}
@@ -119,160 +121,131 @@ interface PublishResponse {
 	url: string;
 	domain: string;
 	total_files: number;
-	error: string;
 }
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : "Unknown error";
+}
+
+async function buildForm(
+	files: string[],
+	sourcePath: string,
+): Promise<FormData> {
+	const formData = new FormData();
+
+	for (const filePath of files) {
+		const bytes = await readFile(filePath);
+
+		formData.append(
+			"files",
+			new File([bytes], relative(sourcePath, filePath), {
+				type: "application/octet-stream",
+			}),
+		);
+	}
+
+	return formData;
+}
+
+async function upload(
+	formData: FormData,
+	serverUrl: string,
+): Promise<PublishResponse> {
+	const response = await fetch(`${serverUrl}/publish`, {
+		method: "POST",
+		body: formData,
+	});
+	const body = await response.text();
+
+	let result: PublishResponse & { error?: string };
+	try {
+		result = JSON.parse(body);
+	} catch {
+		throw new Error(
+			`Server returned invalid response (status ${response.status}): ${body.slice(0, 200)}`,
+		);
+	}
+
+	if (!response.ok) {
+		throw new Error(
+			`${result.error || "Unknown error"} (status ${response.status})`,
+		);
+	}
+
+	return result;
+}
+
 async function publishSite(
 	sourcePath: string,
 	serverUrl: string,
-): Promise<
-	{
-		totalSize: number;
-	} & PublishResponse
-> {
-	try {
-		// Step 1: Scanning files
-		const scanSpinner = new LoadingSpinner(chalk.blue("Scanning files..."));
-		scanSpinner.start();
+): Promise<{ totalSize: number } & PublishResponse> {
+	const scanSpinner = new LoadingSpinner(chalk.blue("Scanning files..."));
+	const prepSpinner = new LoadingSpinner(chalk.blue("📦 Preparing files..."));
+	const uploadSpinner = new LoadingSpinner(chalk.cyan("Uploading files..."));
 
+	try {
+		scanSpinner.start();
 		const files = await getAllFiles(sourcePath);
 		const totalSize = await calculateTotalSize(files);
 
 		if (files.length === 0) {
-			scanSpinner.error("No files found to publish");
-			process.exit(1);
+			throw new Error("No files found to publish");
 		}
 
 		scanSpinner.success("Files scanned successfully");
-
-		// Step 2: Show ASCII art
 		console.log(chalk.magenta(YEET_ASCII));
 
-		// Step 3: Prepare upload (use spinner instead of progress bar)
-		scanSpinner.start();
-		scanSpinner.stop();
-
-		const prepSpinner = new LoadingSpinner(chalk.blue("📦 Preparing files..."));
 		prepSpinner.start();
-
-		const formData = new FormData();
-
-		for (const filePath of files) {
-			const relativePath = relative(sourcePath, filePath);
-			const bytes = await readFile(filePath);
-
-			const fileBlob = new File([bytes], relativePath, {
-				type: "application/octet-stream",
-			});
-
-			formData.append("files", fileBlob);
-		}
-
+		const formData = await buildForm(files, sourcePath);
 		prepSpinner.success(`Prepared ${files.length} files for upload`);
 
-		// Simple ASCII spinner
-		const uploadSpinnerFrames = [
-			"⠋",
-			"⠙",
-			"⠹",
-			"⠸",
-			"⠼",
-			"⠴",
-			"⠦",
-			"⠧",
-			"⠇",
-			"⠏",
-		];
-		let frameIndex = 0;
-		let uploadComplete = false;
+		console.log();
+		uploadSpinner.start();
+		const result = await upload(formData, serverUrl);
+		uploadSpinner.success("Files uploaded successfully!");
 
-		console.log(); // Add space before spinner
-
-		// Start spinner
-		const spinnerInterval = setInterval(() => {
-			if (!uploadComplete) {
-				process.stdout.write(
-					`\r${chalk.cyan(uploadSpinnerFrames[frameIndex])} Uploading files...`,
-				);
-				frameIndex = (frameIndex + 1) % uploadSpinnerFrames.length;
-			}
-		}, 80);
-
-		let result: PublishResponse;
-		try {
-			const response = await fetch(`${serverUrl}/publish`, {
-				method: "POST",
-				body: formData,
-			});
-
-			// Stop spinner and show completion
-			uploadComplete = true;
-			clearInterval(spinnerInterval);
-			process.stdout.write(
-				`\r${chalk.green("✅ Files uploaded successfully!")}      \n`,
-			);
-
-			const processSpinner = new LoadingSpinner(
-				chalk.green("🔄 Processing deployment..."),
-			);
-			processSpinner.start();
-
-			try {
-				result = await response.json();
-			} catch {
-				processSpinner.error("Server returned invalid response");
-				console.log(chalk.red("Raw response:"), await response.text());
-				process.exit(1);
-			}
-
-			if (!response.ok) {
-				processSpinner.error(
-					`Deployment failed: ${result.error || "Unknown error"}`,
-				);
-				console.log(chalk.gray(`Status: ${response.status}`));
-				process.exit(1);
-			}
-
-			processSpinner.success("Deployment processed successfully!");
-		} catch (error) {
-			// Stop spinner and clean up
-			uploadComplete = true;
-			clearInterval(spinnerInterval);
-			process.stdout.write(`\r${" ".repeat(50)}\r`); // Clear the line
-
-			console.error(
-				chalk.red(
-					`❌ Publishing failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-				),
-			);
-
-			if (error instanceof TypeError && error.message.includes("fetch")) {
-				console.log(
-					chalk.yellow("💡 Hint: Make sure the Yeet server is running!"),
-				);
-				console.log(chalk.gray(`   Try: bun run dev in the server package`));
-			}
-
-			process.exit(1);
-		}
-
-		// Return result with totalSize for summary display
 		return { ...result, totalSize };
 	} catch (error) {
-		console.log();
-		console.error(
-			chalk.red(
-				`❌ Publishing failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-			),
-		);
+		for (const spinner of [scanSpinner, prepSpinner, uploadSpinner]) {
+			spinner.stop();
+		}
+		console.error(chalk.red(`❌ Publishing failed: ${errorMessage(error)}`));
 
 		if (error instanceof TypeError && error.message.includes("fetch")) {
-			console.log(
-				chalk.yellow("💡 Hint: Make sure the Yeet server is running!"),
+			console.error(
+				chalk.yellow(`💡 Hint: Make sure ${serverUrl} is reachable`),
 			);
-			console.log(chalk.gray(`   Try: bun run dev in the server package`));
 		}
 
 		process.exit(1);
+	}
+}
+
+// For scripts and AI agents: exactly one line of JSON on stdout.
+async function publishJson(
+	sourcePath: string,
+	serverUrl: string,
+): Promise<void> {
+	try {
+		if (!existsSync(sourcePath) || !(await stat(sourcePath)).isDirectory()) {
+			throw new Error(`Not a directory: ${sourcePath}`);
+		}
+
+		const files = await getAllFiles(sourcePath);
+		if (files.length === 0) {
+			throw new Error("No files found to publish");
+		}
+
+		const { url, domain, total_files } = await upload(
+			await buildForm(files, sourcePath),
+			serverUrl,
+		);
+		const total_size = await calculateTotalSize(files);
+
+		console.log(JSON.stringify({ url, domain, total_files, total_size }));
+	} catch (error) {
+		console.log(JSON.stringify({ error: errorMessage(error) }));
+		process.exitCode = 1;
 	}
 }
 
@@ -296,10 +269,20 @@ const main = defineCommand({
 				"Server URL to publish to (can be set via YEET_SERVER_URL env var)",
 			default: undefined,
 		},
+		json: {
+			type: "boolean",
+			description: "Print one line of JSON instead of progress output",
+			default: false,
+		},
 	},
 	async run({ args }) {
 		const targetDir = args.directory || process.cwd();
 		const sourcePath = resolve(targetDir);
+		const serverUrl = args.server || getServerUrl();
+
+		if (args.json) {
+			return publishJson(sourcePath, serverUrl);
+		}
 
 		// Validate source directory exists
 		if (!existsSync(sourcePath)) {
@@ -312,8 +295,6 @@ const main = defineCommand({
 			console.error(chalk.red(`❌ Path is not a directory: ${sourcePath}`));
 			process.exit(1);
 		}
-
-		const serverUrl = args.server || getServerUrl();
 
 		const result = await publishSite(sourcePath, serverUrl);
 

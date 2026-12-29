@@ -1,6 +1,6 @@
 {
 	"name": "yeet.page",
-	"version": "1.0.4",
+	"version": "1.1.0",
 	"description": "Yeet CLI for managing static site deployments",
 	"main": "index.ts",
 	"type": "module",

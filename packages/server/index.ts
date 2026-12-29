@@ -1,5 +1,5 @@
 import type { File } from "node:buffer";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join, normalize } from "node:path";
 import { S3Client, serve } from "bun";
 import mime from "mime";
@@ -97,11 +97,43 @@ export type ServerOptions = {
 	platform404: Blob;
 	platformIndex: Blob;
 	platformOg?: Blob;
+	platformLlms?: Blob;
+	platformSkill?: Blob;
 	port?: number;
 };
 
+const SKILL_NAME = "yeet-page";
+const SKILL_PATH = `/.well-known/agent-skills/${SKILL_NAME}/SKILL.md`;
+
+// Agent Skills discovery index, read by installers such as `npx skills add https://yeet.page`.
+async function skill_index(skill: Blob, origin: string) {
+	const contents = await skill.text();
+	const description = contents.match(/^description: (.+)$/m)?.[1] ?? "";
+
+	return {
+		$schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+		skills: [
+			{
+				name: SKILL_NAME,
+				type: "skill-md",
+				description,
+				url: `https://${origin}${SKILL_PATH}`,
+				digest: `sha256:${createHash("sha256").update(contents).digest("hex")}`,
+			},
+		],
+	};
+}
+
 export function create_routes(options: ServerOptions) {
-	const { storage, origin, platform404, platformIndex, platformOg } = options;
+	const {
+		storage,
+		origin,
+		platform404,
+		platformIndex,
+		platformOg,
+		platformLlms,
+		platformSkill,
+	} = options;
 
 	return {
 		"/publish": {
@@ -253,6 +285,34 @@ export function create_routes(options: ServerOptions) {
 					);
 				}
 
+				// Apex: instructions for AI agents
+				if (pathname === "/llms.txt" && platformLlms) {
+					return file_response(
+						platformLlms,
+						"text/plain; charset=utf-8",
+						200,
+						get_apex_cache_headers(),
+					);
+				}
+
+				if (pathname === SKILL_PATH && platformSkill) {
+					return file_response(
+						platformSkill,
+						"text/markdown; charset=utf-8",
+						200,
+						get_apex_cache_headers(),
+					);
+				}
+
+				if (
+					pathname === "/.well-known/agent-skills/index.json" &&
+					platformSkill
+				) {
+					return Response.json(await skill_index(platformSkill, origin), {
+						headers: get_apex_cache_headers(),
+					});
+				}
+
 				// Apex: landing page
 				return new Response(platformIndex, {
 					status: 200,
@@ -310,6 +370,8 @@ if (is_main) {
 		platform404: Bun.file("./404.html"),
 		platformIndex: Bun.file("./index.html"),
 		platformOg: Bun.file("./og.png"),
+		platformLlms: Bun.file("./llms.txt"),
+		platformSkill: Bun.file("./skills/yeet-page/SKILL.md"),
 	});
 
 	console.log(`Listening on http://localhost:${http.port}`);

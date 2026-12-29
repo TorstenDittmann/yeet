@@ -32,6 +32,26 @@ yeet ./dist
 yeet ./my-website --server https://my-yeet-server.com
 ```
 
+### Scripts and AI agents
+
+`--json` prints one line of JSON and nothing else:
+
+```bash
+npx -y yeet.page ./dist --json
+```
+
+```json
+{"url":"https://fast-dog-16c8.yeet.page","domain":"fast-dog-16c8.yeet.page","total_files":47,"total_size":1258291}
+```
+
+Failures print `{"error":"..."}` and exit with code 1.
+
+To teach a coding agent how to publish, install the skill:
+
+```bash
+npx skills add https://yeet.page
+```
+
 ### Configuration
 
 Set the server URL via environment variables or a `.env` file in the current working directory:
@@ -113,6 +133,7 @@ ARGUMENTS
 
 OPTIONS
   -s, --server    Server URL to publish to (can be set via YEET_SERVER_URL env var)
+  --json          Print one line of JSON instead of progress output
   -h, --help      Show help
   -v, --version   Show version
 ```

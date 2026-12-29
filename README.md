@@ -62,6 +62,12 @@ required.
 
 Each `yeet` creates a **new** random subdomain. There is no account system or deploy listing yet.
 
+## AI agents
+
+- `yeet ./dist --json` prints machine-readable output
+- `https://yeet.page/llms.txt` summarises how to publish
+- `npx skills add https://yeet.page` installs the [agent skill](packages/server/skills/yeet-page/SKILL.md), discovered through `/.well-known/agent-skills/index.json`
+
 ## Deploy limits
 
 - Max **50MB per file**
